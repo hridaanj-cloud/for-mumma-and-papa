@@ -23,19 +23,32 @@ p { max-width: 17em; padding: 0 24px; } button { font: inherit; color: inherit; 
 <body>
 <p id="m">Opening&hellip;</p>
 <script>
+function mpKey() { var k = location.hash.slice(1); try { if (k) localStorage.setItem('mp20-key', k); else k = localStorage.getItem('mp20-key') || ''; } catch (e) {} return k; }
+function mpBytes(s) { return Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), function (c) { return c.charCodeAt(0); }); }
+async function mpOpen(k, d) {
+  var p; try { var key = await crypto.subtle.importKey('raw', mpBytes(k), 'AES-GCM', false, ['decrypt']); p = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: d.slice(0, 12) }, key, d.slice(12)); } catch (e) { throw 'key'; }
+  return new Response(new Blob([p]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+}
+async function mpLock(k, o) {
+  var z = await new Response(new Blob([JSON.stringify(o)]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer(), iv = crypto.getRandomValues(new Uint8Array(12)), key = await crypto.subtle.importKey('raw', mpBytes(k), 'AES-GCM', false, ['encrypt']), c = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, key, z)), s = '';
+  iv.forEach(function (b) { s += String.fromCharCode(b); }); c.forEach(function (b) { s += String.fromCharCode(b); }); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+async function mpPage(k) { var r = await fetch('page.bin', { cache: 'no-cache' }); if (!r.ok) throw 0; return mpOpen(k, new Uint8Array(await r.arrayBuffer())); }
+async function mpGet(n) { try { var r = await fetch('words/' + n + '.txt?' + Date.now(), { cache: 'no-store' }); return r.ok ? await r.text() : null; } catch (e) { return null; } }
+async function mpWords(k) {
+  var n = 0, all = [];
+  for (;;) { var b = await Promise.all([1, 2, 3, 4].map(function (i) { return mpGet(n + i); })), z = b.findIndex(function (q) { return q === null; }); all = all.concat(z < 0 ? b : b.slice(0, z)); if (z >= 0) { n += z; break; } n += 4; }
+  for (var i = all.length - 1; i >= 0; i--) { try { return { n: n, w: JSON.parse(await mpOpen(k, mpBytes(all[i].trim()))) }; } catch (e) {} } return { n: n, w: null };
+}
 (async function () {
-  var m = document.getElementById('m'), k = location.hash.slice(1);
+  var m = document.getElementById('m'), k = mpKey();
   function say(t, again) { m.textContent = t; if (again) { var b = document.createElement('button'); b.textContent = 'Try again'; b.onclick = function () { location.reload(); }; m.appendChild(document.createElement('br')); m.appendChild(b); } }
-  try { if (k) localStorage.setItem('mp20-key', k); else k = localStorage.getItem('mp20-key') || ''; } catch (e) {}
   if (!k) return say('This only opens with its full link. Please open the exact link you were sent.');
   try {
-    var r = await fetch('page.bin', { cache: 'no-cache' }); if (!r.ok) throw 0; var d = new Uint8Array(await r.arrayBuffer());
-    var raw = Uint8Array.from(atob(k.replace(/-/g, '+').replace(/_/g, '/')), function (c) { return c.charCodeAt(0); }), plain;
-    try { var key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']); plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: d.slice(0, 12) }, key, d.slice(12)); }
-    catch (e) { return say('Part of the link seems to be missing. Please open the exact link you were sent.'); }
-    var t = await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+    var late = new Promise(function (r) { setTimeout(function () { r({}); }, 9000); }), a = await Promise.all([mpPage(k), Promise.race([mpWords(k).catch(function () { return {}; }), late])]), t = a[0], w = a[1].w;
+    if (w) t = t.replace('<head>', function () { return '<head><script>window.MPW=' + JSON.stringify(w).split('<').join('\\u003c') + '<\/script>'; });
     document.open(); document.write(t); document.close();
-  } catch (e) { say('This could not load. Please check the internet and try again.', true); }
+  } catch (e) { if (e === 'key') say('Part of the link seems to be missing. Please open the exact link you were sent.'); else say('This could not load. Please check the internet and try again.', true); }
 })();
 </script>
 </body>
